@@ -5,6 +5,8 @@ import json
 import sys
 
 ROOT = Path(__file__).resolve().parent
+OPERATOR = 'weights/AEMEFDO3D_fre.py'
+OPERATOR_HINT = 'Please contact the corresponding author to request the forward operator and pretrained weights.'
 
 
 def read(path):
@@ -38,7 +40,8 @@ def check_inputs(case, include_analysis=True):
     selected = [r for r in records if r['case'] in (case, 'shared') and (include_analysis or not r['role'].startswith('GN comparison'))]
     missing = [r['destination'] for r in selected if not (ROOT / r['destination']).is_file()]
     if missing:
-        raise FileNotFoundError('Required inputs: ' + ', '.join(missing))
+        hint = ' ' + OPERATOR_HINT if any(name.startswith('weights/') for name in missing) else ''
+        raise FileNotFoundError('Required inputs: ' + ', '.join(missing) + '.' + hint)
     for item in selected:
         path = ROOT / item['destination']
         if path.stat().st_size != item['destination_bytes'] or sha(path) != item['destination_sha256']:

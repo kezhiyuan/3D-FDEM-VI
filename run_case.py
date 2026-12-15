@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
-from package_common import ROOT, read, write, sha, release_check, check_inputs, resolved_config, load_module
+from package_common import ROOT, OPERATOR, OPERATOR_HINT, read, write, sha, release_check, check_inputs, resolved_config, load_module
 
 
 def invoke(code, script, arguments, output, records, phase):
@@ -25,20 +25,45 @@ def invoke(code, script, arguments, output, records, phase):
         raise RuntimeError(phase + ' failed; retained log: ' + str(log))
 
 
+def stage_code(code, source_names, field=False):
+    expected = read(ROOT / 'source_manifest.json')['files']
+    inputs = read(ROOT / 'inputs_to_copy.json')['files']
+    code.mkdir(parents=True)
+    bindings = {}
+    for name in source_names:
+        source = ROOT / name
+        target = code / source.name
+        if name not in expected or target.exists():
+            raise ValueError('Unexpected source: ' + name)
+        shutil.copy2(source, target)
+        if sha(target) != expected[name]:
+            raise ValueError('Changed staged source: ' + name)
+        bindings[source.name] = name
+    for item in inputs:
+        name = item['destination']
+        if name != OPERATOR and not (field and name.startswith('data/orkdalen/metadata/')):
+            continue
+        source = ROOT / name
+        if name == OPERATOR and not source.is_file():
+            raise FileNotFoundError(name + ' is missing. ' + OPERATOR_HINT)
+        target = code / source.name
+        if target.exists():
+            raise ValueError('Duplicate staged file: ' + name)
+        shutil.copy2(source, target)
+        if sha(target) != item['destination_sha256']:
+            raise ValueError('Changed staged input: ' + name)
+    if not (code / Path(OPERATOR).name).is_file():
+        raise ValueError('Forward operator missing from input list')
+    return bindings
+
+
 def prepare_field_phase(output, phase):
     phase_output = output / phase
     code = phase_output / '_code'
-    code.mkdir(parents=True)
-    bindings = {}
-    for source in (ROOT / 'code' / 'field' / phase).glob('*.py'):
-        shutil.copy2(source, code / source.name)
-        bindings[source.name] = source.relative_to(ROOT).as_posix()
-    source = ROOT / 'code/field/validate_protocol.py'
-    shutil.copy2(source, code / source.name)
-    bindings[source.name] = source.relative_to(ROOT).as_posix()
-    for source in (ROOT / 'data/orkdalen/metadata').iterdir():
-        if source.is_file():
-            shutil.copy2(source, code / source.name)
+    sources = [name for name in read(ROOT / 'source_manifest.json')['files']
+               if name.startswith('code/field/' + phase + '/') and name.endswith('.py')]
+    sources.append('code/field/validate_protocol.py')
+    bindings = stage_code(code, sources, field=True)
     point = 'cold_DCT_MAP180' if phase == 'cold180' else 'native_MAP240'
     config = resolved_config('orkdalen', phase_output / 'joint_VI160', phase_output / point / 'selected_model_log10.npy')
     protocol = {'status': 'portable_runtime_bound', 'phase': phase, 'output': str(phase_output), 'config': config,
@@ -77,7 +102,8 @@ def run_field(output):
 
 
 def run_synthetic(case, output, with_analysis):
-    code = ROOT / 'code/synthetic'
+    code = output / '_code'
+    stage_code(code, ['code/synthetic/' + case + '.py', 'code/synthetic/postprocess.py'])
     core = load_module('portable_' + case, code / (case + '.py'))
     core.ROOT = code
     cfg = core.Config(**resolved_config(case, output / 'run'))

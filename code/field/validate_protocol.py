@@ -6,7 +6,7 @@ import numpy as np
 
 PACKAGE = Path(os.environ['AEM_PACKAGE_ROOT']).resolve()
 sys.path.insert(0, str(PACKAGE))
-from package_common import read, sha, release_check, resolved_config
+from package_common import OPERATOR, read, sha, release_check, resolved_config
 
 HERE = Path(__file__).resolve().parent
 
@@ -41,8 +41,9 @@ def require_frozen_protocol():
         if item['case'] in ('orkdalen', 'shared') and not item['destination'].endswith(('.rho', '.imp')):
             if sha(PACKAGE / item['destination']) != item['destination_sha256']:
                 raise ValueError('Changed input: ' + item['destination'])
-            if '/metadata/' in item['destination'] and sha(HERE / Path(item['destination']).name) != item['destination_sha256']:
-                raise ValueError('Changed staged field metadata')
+            if item['destination'] == OPERATOR or '/metadata/' in item['destination']:
+                if sha(HERE / Path(item['destination']).name) != item['destination_sha256']:
+                    raise ValueError('Changed staged input: ' + item['destination'])
     if p['phase'] == 'native240':
         options = p['native_refinement']
         prefix = Path(options['source_cold_MAP_completion']).parent
